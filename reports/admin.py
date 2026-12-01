@@ -9,9 +9,20 @@ from django.db import models
 from django.utils import timezone
 from django.urls import reverse
 
-from .models import Report
+from .models import Report, ReportStatusEvent
 
 logger = logging.getLogger(__name__)
+
+
+class ReportStatusEventInline(admin.TabularInline):
+    model = ReportStatusEvent
+    extra = 0
+    can_delete = False
+    fields = ("previous_status", "status", "changed_at", "is_baseline")
+    readonly_fields = fields
+
+    def has_add_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(Report)
@@ -30,6 +41,7 @@ class ReportAdmin(admin.ModelAdmin):
     search_fields = ("description", "contact_name", "contact_email")
     readonly_fields = ("email_verified", "created_at", "updated_at")
     actions = ("approve_reports", "reject_reports")
+    inlines = (ReportStatusEventInline,)
 
     def save_model(self, request, obj, form, change):
         previous_state = None

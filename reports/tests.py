@@ -37,6 +37,44 @@ class ReportModelTests(TestCase):
 
         self.assertEqual(self.report.status, Report.Status.RECEIVED)
         self.assertEqual(self.report.review_status, Report.ReviewStatus.PENDING)
+        event = self.report.status_events.get()
+        self.assertEqual(event.status, Report.Status.RECEIVED)
+        self.assertEqual(event.previous_status, "")
+        self.assertTrue(event.is_baseline)
+        self.assertEqual(event.changed_at, self.report.created_at)
+
+    def test_status_changes_create_timestamped_events(self):
+        self.report.save()
+        self.report.status = Report.Status.IN_PROGRESS
+        self.report.save()
+
+        events = list(self.report.status_events.order_by("changed_at", "pk"))
+        self.assertEqual(len(events), 2)
+        self.assertEqual(events[1].previous_status, Report.Status.RECEIVED)
+        self.assertEqual(events[1].status, Report.Status.IN_PROGRESS)
+        self.assertFalse(events[1].is_baseline)
+        self.assertIsNotNone(events[1].changed_at)
+
+    def test_saving_without_status_in_update_fields_does_not_create_event(self):
+        self.report.save()
+        self.report.status = Report.Status.IN_PROGRESS
+        self.report.description = "Descripción actualizada."
+        self.report.save(update_fields=("description",))
+
+        self.assertEqual(self.report.status_events.count(), 1)
+        self.assertEqual(
+            Report.objects.get(pk=self.report.pk).status, Report.Status.RECEIVED
+        )
+
+    def test_queryset_update_cannot_bypass_status_history(self):
+        self.report.save()
+
+        with self.assertRaisesMessage(
+            ValueError, "Los cambios de estado deben guardarse en instancias de Report."
+        ):
+            Report.objects.filter(pk=self.report.pk).update(
+                status=Report.Status.IN_PROGRESS
+            )
 
     def test_report_requires_a_name_or_email(self):
         self.report.contact_name = ""
@@ -257,6 +295,7 @@ class AccountLoginTests(TestCase):
         self.assertContains(response, "Ingresar")
         self.assertContains(response, 'title="No iniciaste sesión"')
 
+    @override_settings(GOOGLE_OAUTH_ENABLED=False)
     def test_google_login_option_is_hidden_until_oauth_is_configured(self):
         response = self.client.get(self.login_url)
 
@@ -818,6 +857,10 @@ class AdminStatusNotificationTests(TestCase):
             "longitude": "-61.870000",
             "status": Report.Status.IN_PROGRESS,
             "review_status": Report.ReviewStatus.PENDING,
+            "status_events-TOTAL_FORMS": "0",
+            "status_events-INITIAL_FORMS": "0",
+            "status_events-MIN_NUM_FORMS": "0",
+            "status_events-MAX_NUM_FORMS": "1000",
         }
 
     def test_admin_uses_site_theme_preference(self):
@@ -835,6 +878,11 @@ class AdminStatusNotificationTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.report.refresh_from_db()
         self.assertEqual(self.report.status, Report.Status.IN_PROGRESS)
+        status_event = self.report.status_events.get(
+            previous_status=Report.Status.RECEIVED
+        )
+        self.assertEqual(status_event.status, Report.Status.IN_PROGRESS)
+        self.assertFalse(status_event.is_baseline)
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, ["ana@example.com"])
         self.assertIn("Recibido", mail.outbox[0].body)

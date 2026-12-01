@@ -43,6 +43,9 @@
     }
     main {
       max-width: 74rem;
+      min-height: calc(100vh - 7.5rem);
+      display: flex;
+      flex-direction: column;
       margin: 0 auto;
       padding: clamp(1.1rem, 4vw, 2.5rem);
       border: 1px solid var(--surface);
@@ -119,8 +122,8 @@
       line-height: 1.05;
     }
     .intro { max-width: 42rem; margin: 1rem 0 1.5rem; color: var(--muted); font-size: 1.05rem; line-height: 1.6; }
-    .map-card { padding: clamp(0.65rem, 2vw, 1rem); border: 1px solid var(--border); border-radius: 1rem; background: var(--surface-soft); }
-    .map { height: min(70vh, 48rem); min-height: 25rem; border: 1px solid var(--border); border-radius: 0.75rem; background: var(--surface-soft); }
+    .map-card { margin-block: auto; padding: clamp(0.65rem, 2vw, 1rem); border: 1px solid var(--border); border-radius: 1rem; background: var(--surface-soft); }
+    .map { height: min(42vh, 40rem); min-height: 20rem; border: 1px solid var(--border); border-radius: 0.75rem; background: var(--surface-soft); }
     .map-legend { display: flex; flex-wrap: wrap; gap: 0.65rem 1rem; margin: 0.1rem 0 0.8rem; color: var(--muted); font-size: 0.84rem; }
     .legend-item { display: inline-flex; align-items: center; gap: 0.4rem; }
     .legend-dot { width: 0.65rem; height: 0.65rem; border: 2px solid white; border-radius: 50%; background: #318358; box-shadow: 0 0 0 1px #318358; }

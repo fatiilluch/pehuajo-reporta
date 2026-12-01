@@ -1,8 +1,18 @@
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
-from django.db import models
+from django.db import models, router, transaction
 from django.db.models import Q
+from django.utils import timezone
+
+
+class ReportQuerySet(models.QuerySet):
+    def update(self, **kwargs):
+        if "status" in kwargs:
+            raise ValueError(
+                "Los cambios de estado deben guardarse en instancias de Report."
+            )
+        return super().update(**kwargs)
 
 
 class Report(models.Model):
@@ -66,6 +76,8 @@ class Report(models.Model):
     created_at = models.DateTimeField("creado", auto_now_add=True)
     updated_at = models.DateTimeField("actualizado", auto_now=True)
 
+    objects = ReportQuerySet.as_manager()
+
     class Meta:
         ordering = ["-created_at"]
         constraints = [
@@ -91,6 +103,38 @@ class Report(models.Model):
     def __str__(self):
         return f"{self.get_category_display()} - {self.get_status_display()}"
 
+    def save(self, *args, **kwargs):
+        using = kwargs.get("using") or router.db_for_write(type(self), instance=self)
+        is_new = self._state.adding
+        update_fields = kwargs.get("update_fields")
+
+        with transaction.atomic(using=using):
+            previous_status = None
+            if not is_new:
+                previous_status = (
+                    type(self).objects.using(using)
+                    .values_list("status", flat=True)
+                    .get(pk=self.pk)
+                )
+
+            super().save(*args, **kwargs)
+
+            status_was_saved = update_fields is None or "status" in update_fields
+            if is_new:
+                ReportStatusEvent.objects.using(using).create(
+                    report_id=self.pk,
+                    status=self.status,
+                    changed_at=self.created_at,
+                    is_baseline=True,
+                )
+            elif status_was_saved and previous_status != self.status:
+                ReportStatusEvent.objects.using(using).create(
+                    report_id=self.pk,
+                    previous_status=previous_status,
+                    status=self.status,
+                    changed_at=timezone.now(),
+                )
+
 
 class PendingAccountVerification(models.Model):
     user = models.OneToOneField(
@@ -99,3 +143,33 @@ class PendingAccountVerification(models.Model):
         related_name="pending_email_verification",
     )
     created_at = models.DateTimeField(auto_now_add=True)
+
+
+class ReportStatusEvent(models.Model):
+    report = models.ForeignKey(
+        Report,
+        verbose_name="reporte",
+        related_name="status_events",
+        on_delete=models.CASCADE,
+    )
+    previous_status = models.CharField(
+        "estado anterior",
+        max_length=20,
+        choices=Report.Status.choices,
+        blank=True,
+    )
+    status = models.CharField(
+        "estado",
+        max_length=20,
+        choices=Report.Status.choices,
+    )
+    changed_at = models.DateTimeField("fecha del cambio", default=timezone.now)
+    is_baseline = models.BooleanField("estado inicial o punto de partida", default=False)
+
+    class Meta:
+        ordering = ["changed_at", "pk"]
+        verbose_name = "evento de estado"
+        verbose_name_plural = "historial de estados"
+
+    def __str__(self):
+        return f"{self.report} - {self.get_status_display()} ({self.changed_at})"
