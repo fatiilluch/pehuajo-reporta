@@ -37,11 +37,43 @@ class ReportModelTests(TestCase):
 
         self.assertEqual(self.report.status, Report.Status.RECEIVED)
         self.assertEqual(self.report.review_status, Report.ReviewStatus.PENDING)
+        self.assertEqual(
+            self.report.location_validation_status,
+            Report.LocationValidationStatus.INSIDE,
+        )
         event = self.report.status_events.get()
         self.assertEqual(event.status, Report.Status.RECEIVED)
         self.assertEqual(event.previous_status, "")
         self.assertTrue(event.is_baseline)
         self.assertEqual(event.changed_at, self.report.created_at)
+
+    def test_outside_location_is_saved_and_flagged(self):
+        report = Report(
+            contact_name="Ana",
+            category=Report.Category.POTHOLE,
+            description="Ubicación fuera del partido.",
+            latitude="-34.603600",
+            longitude="-58.381600",
+        )
+
+        report.save()
+
+        self.assertIsNotNone(report.pk)
+        self.assertEqual(
+            report.location_validation_status,
+            Report.LocationValidationStatus.OUTSIDE,
+        )
+
+    def test_location_on_boundary_is_included(self):
+        self.report.latitude = "-35.537384"
+        self.report.longitude = "-61.724739"
+
+        self.report.save()
+
+        self.assertEqual(
+            self.report.location_validation_status,
+            Report.LocationValidationStatus.INSIDE,
+        )
 
     def test_status_changes_create_timestamped_events(self):
         self.report.save()
@@ -184,6 +216,24 @@ class PublicReportFormTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(Report.objects.count(), 0)
+
+    def test_submission_outside_pehuajo_is_saved_for_review(self):
+        response = self.client.post(
+            self.url,
+            {
+                **self.valid_data,
+                "latitude": "-34.603600",
+                "longitude": "-58.381600",
+            },
+        )
+
+        self.assertRedirects(response, reverse("reports:thank_you"))
+        report = Report.objects.get()
+        self.assertEqual(
+            report.location_validation_status,
+            Report.LocationValidationStatus.OUTSIDE,
+        )
+        self.assertEqual(report.review_status, Report.ReviewStatus.PENDING)
 
     @override_settings(
         EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
@@ -871,6 +921,28 @@ class AdminStatusNotificationTests(TestCase):
         self.assertContains(response, 'const adminKey = "theme"')
         self.assertContains(response, "Inicio de Pehuajó Reporta")
         self.assertContains(response, reverse("reports:management_map"))
+
+    def test_admin_can_validate_legacy_report_locations(self):
+        self.report.location_validation_status = (
+            Report.LocationValidationStatus.NOT_CHECKED
+        )
+        self.report.save(update_fields=("location_validation_status",))
+
+        response = self.client.post(
+            reverse("admin:reports_report_changelist"),
+            {
+                "action": "validate_report_locations",
+                "_selected_action": [str(self.report.pk)],
+                "index": "0",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.report.refresh_from_db()
+        self.assertEqual(
+            self.report.location_validation_status,
+            Report.LocationValidationStatus.INSIDE,
+        )
 
     def test_status_change_emails_confirmed_contact(self):
         response = self.client.post(self.change_url, self.form_data)

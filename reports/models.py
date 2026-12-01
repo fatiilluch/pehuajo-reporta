@@ -5,6 +5,8 @@ from django.db import models, router, transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from .geography import is_within_pehuajo_boundary
+
 
 class ReportQuerySet(models.QuerySet):
     def update(self, **kwargs):
@@ -34,6 +36,11 @@ class Report(models.Model):
         APPROVED = "approved", "Aprobado para publicar"
         REJECTED = "rejected", "Rechazado"
 
+    class LocationValidationStatus(models.TextChoices):
+        NOT_CHECKED = "not_checked", "Sin verificar"
+        INSIDE = "inside", "Dentro del partido"
+        OUTSIDE = "outside", "Fuera del partido"
+
     contact_name = models.CharField("nombre de contacto", max_length=120, blank=True)
     contact_email = models.EmailField("email de contacto", blank=True)
     submitted_by = models.ForeignKey(
@@ -59,6 +66,12 @@ class Report(models.Model):
         validators=[MinValueValidator(-180), MaxValueValidator(180)],
     )
     location_address = models.CharField("dirección aproximada", max_length=300, blank=True)
+    location_validation_status = models.CharField(
+        "validación geográfica",
+        max_length=20,
+        choices=LocationValidationStatus.choices,
+        default=LocationValidationStatus.NOT_CHECKED,
+    )
     photo = models.ImageField("foto", upload_to="reports/%Y/%m/", blank=True)
     email_verified = models.BooleanField("email confirmado", default=False)
     status = models.CharField(
@@ -103,6 +116,15 @@ class Report(models.Model):
     def __str__(self):
         return f"{self.get_category_display()} - {self.get_status_display()}"
 
+    def validate_location(self):
+        is_inside = is_within_pehuajo_boundary(self.latitude, self.longitude)
+        self.location_validation_status = (
+            self.LocationValidationStatus.INSIDE
+            if is_inside
+            else self.LocationValidationStatus.OUTSIDE
+        )
+        return self.location_validation_status
+
     def save(self, *args, **kwargs):
         using = kwargs.get("using") or router.db_for_write(type(self), instance=self)
         is_new = self._state.adding
@@ -110,12 +132,41 @@ class Report(models.Model):
 
         with transaction.atomic(using=using):
             previous_status = None
+            previous_location = None
             if not is_new:
-                previous_status = (
+                previous_values = (
                     type(self).objects.using(using)
-                    .values_list("status", flat=True)
+                    .values_list(
+                        "status",
+                        "latitude",
+                        "longitude",
+                        "location_validation_status",
+                    )
                     .get(pk=self.pk)
                 )
+                previous_status = previous_values[0]
+                previous_location = previous_values[1:]
+
+            location_fields_will_be_saved = (
+                update_fields is None
+                or bool({"latitude", "longitude"}.intersection(update_fields))
+            )
+            location_changed = is_new or (
+                previous_location is not None
+                and previous_location[:2] != (self.latitude, self.longitude)
+            )
+            was_not_checked = (
+                previous_location is not None
+                and previous_location[2] == self.LocationValidationStatus.NOT_CHECKED
+            )
+            if is_new or (
+                location_fields_will_be_saved and (location_changed or was_not_checked)
+            ):
+                self.validate_location()
+                if update_fields is not None:
+                    kwargs["update_fields"] = set(update_fields) | {
+                        "location_validation_status"
+                    }
 
             super().save(*args, **kwargs)
 

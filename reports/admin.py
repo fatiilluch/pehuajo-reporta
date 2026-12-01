@@ -32,15 +32,27 @@ class ReportAdmin(admin.ModelAdmin):
         "category",
         "status",
         "review_status",
+        "location_validation_status",
         "email_verified",
         "contact_name",
         "contact_email",
         "created_at",
     )
-    list_filter = ("review_status", "status", "category", "created_at")
+    list_filter = (
+        "review_status",
+        "status",
+        "location_validation_status",
+        "category",
+        "created_at",
+    )
     search_fields = ("description", "contact_name", "contact_email")
-    readonly_fields = ("email_verified", "created_at", "updated_at")
-    actions = ("approve_reports", "reject_reports")
+    readonly_fields = (
+        "email_verified",
+        "location_validation_status",
+        "created_at",
+        "updated_at",
+    )
+    actions = ("approve_reports", "reject_reports", "validate_report_locations")
     inlines = (ReportStatusEventInline,)
 
     def save_model(self, request, obj, form, change):
@@ -159,6 +171,19 @@ class ReportAdmin(admin.ModelAdmin):
         )
         self._notify_bulk_review_updates(request, queryset.model, previous_states)
         self.message_user(request, f"{updated} reportes rechazados.")
+
+    @admin.action(description="Validar ubicación de los reportes seleccionados")
+    def validate_report_locations(self, request, queryset):
+        report_ids = list(
+            queryset.filter(
+                location_validation_status=Report.LocationValidationStatus.NOT_CHECKED
+            ).values_list("pk", flat=True)
+        )
+        for report in Report.objects.filter(pk__in=report_ids):
+            report.validate_location()
+            report.save(update_fields=("location_validation_status",))
+
+        self.message_user(request, f"{len(report_ids)} ubicaciones verificadas.")
 
     def _notify_bulk_review_updates(self, request, report_model, previous_states):
         updated_reports = report_model.objects.filter(pk__in=previous_states).select_related(
